@@ -133,8 +133,8 @@ var (
 	// update-checker 配置 - Service
 	serviceConfigFormat = "[Unit]\nDescription=%s\nAfter=%s\nWants=%s\n\n[Service]\nType=%s\nExecStart=%s\n"
 	serviceDescription  = "Package update checker"
-	serviceAfter        = "network.target"
-	serviceWants        = "network.target"
+	serviceAfter        = "network-online.target"
+	serviceWants        = "network-online.target"
 	serviceType         = "oneshot"
 	serviceExecStart    = "/usr/local/bin/checker update --file"
 )
