@@ -11,6 +11,7 @@ package cli
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1576,6 +1577,23 @@ func InstallShellBasedProgram(config *general.Config) {
 		color.Println(negatives.String())
 	}
 
+	// 一次性获取远端仓库所有脚本的 Hash 值（GitHub Trees API，每次安装只消耗一次 API 额度）
+	githubHashes := make(map[string]string)
+	if len(selectedPrograms) > 0 {
+		shellGithubTreeApi := color.Sprintf(general.ShellTreeApiFormat, config.Program.Shell.GithubApi, config.Program.Shell.GithubUsername, config.Program.Shell.Repo, config.Program.Shell.GithubBranch)
+		body, err := general.RequestApi(shellGithubTreeApi)
+		if err != nil {
+			fileName, lineNo := general.GetCallerInfo()
+			color.Printf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
+		} else {
+			githubHashes, err = general.GetLatestSourceHashes(body)
+			if err != nil {
+				fileName, lineNo := general.GetCallerInfo()
+				color.Printf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
+			}
+		}
+	}
+
 	// 遍历所选脚本名
 	for _, program := range selectedPrograms {
 		// 记账文件
@@ -1583,15 +1601,12 @@ func InstallShellBasedProgram(config *general.Config) {
 		var writeMode = "a"                                                                        // 写入模式
 
 		// API
-		shellGithubLatestHashApi := color.Sprintf(general.ShellLatestHashApiFormat, config.Program.Shell.GithubApi, config.Program.Shell.GithubUsername, config.Program.Shell.Repo, config.Program.Shell.Dir, program) // 请求远端仓库最新脚本的 Hash 值
-		shellGiteaLatestHashApi := color.Sprintf(general.ShellLatestHashApiFormat, config.Program.Shell.GiteaApi, config.Program.Shell.GiteaUsername, config.Program.Shell.Repo, config.Program.Shell.Dir, program)    // 请求远端仓库最新脚本的 Hash 值
-		// 请求 API - GitHub
-		body, err := general.RequestApi(shellGithubLatestHashApi)
-		if err != nil {
-			fileName, lineNo := general.GetCallerInfo()
-			color.Printf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
-			// 请求 API - Gitea
-			body, err = general.RequestApi(shellGiteaLatestHashApi)
+		shellGiteaLatestHashApi := color.Sprintf(general.ShellLatestHashApiFormat, config.Program.Shell.GiteaApi, config.Program.Shell.GiteaUsername, config.Program.Shell.Repo, config.Program.Shell.Dir, program) // 请求远端仓库最新脚本的 Hash 值
+		// 从 Trees API 结果中获取远端脚本 Hash
+		remoteHash := githubHashes[path.Join(config.Program.Shell.Dir, program)]
+		if remoteHash == "" {
+			// 请求 API - Gitea（GitHub Trees API 未提供该脚本 Hash 时回退）
+			body, err := general.RequestApi(shellGiteaLatestHashApi)
 			if err != nil {
 				fileName, lineNo := general.GetCallerInfo()
 				text := color.Sprintf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
@@ -1602,18 +1617,18 @@ func InstallShellBasedProgram(config *general.Config) {
 				general.Delay(0.1)                    // 0.1s
 				continue
 			}
-		}
-		// 获取远端脚本 Hash
-		remoteHash, err := general.GetLatestSourceHash(body)
-		if err != nil {
-			fileName, lineNo := general.GetCallerInfo()
-			text := color.Sprintf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
-			color.Print(text)
-			// 分隔符和延时（延时使输出更加顺畅）
-			textLength = general.RealLength(text) // 分隔符长度
-			general.PrintDelimiter(textLength)    // 分隔符
-			general.Delay(0.1)                    // 0.1s
-			continue
+			// 获取远端脚本 Hash
+			remoteHash, err = general.GetLatestSourceHash(body)
+			if err != nil {
+				fileName, lineNo := general.GetCallerInfo()
+				text := color.Sprintf("%s %s %s\n", general.DangerText(general.ErrorInfoFlag), general.SecondaryText("[", fileName, ":", lineNo+1, "]"), err)
+				color.Print(text)
+				// 分隔符和延时（延时使输出更加顺畅）
+				textLength = general.RealLength(text) // 分隔符长度
+				general.PrintDelimiter(textLength)    // 分隔符
+				general.Delay(0.1)                    // 0.1s
+				continue
+			}
 		}
 
 		// 获取本地脚本 Hash
