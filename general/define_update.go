@@ -14,7 +14,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
+	"os"
 	"reflect"
+	"strings"
 	"time"
 )
 
@@ -37,6 +40,12 @@ func RequestApi(url string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	// 仅对 api.github.com 附加 Token，避免把 Token 发送给其他主机
+	if parsedURL, parseErr := neturl.Parse(url); parseErr == nil && strings.EqualFold(parsedURL.Host, "api.github.com") {
+		if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
 	// 发送 HTTP 请求并接收返回值
 	resp, err := client.Do(req)
 	if err != nil {
@@ -128,6 +137,46 @@ func GetLatestSourceHash(body []byte) (string, error) {
 	} else {
 		return "", fmt.Errorf("Response body has unknown structure")
 	}
+}
+
+// GetLatestSourceHashes 解析 Git Trees API 响应体，获取所有文件的 Hash
+//
+//   - 该函数解析的是 https://api.github.com/repos/{OWNER}/{REPO}/git/trees/{BRANCH}?recursive=1 的返回值
+//   - 用于通过 Shell 安装脚本时一次性获取仓库内所有文件的 Hash
+//
+// 参数：
+//   - body: API 响应数据
+//
+// 返回：
+//   - 文件路径到 Hash 的映射
+//   - 错误信息
+func GetLatestSourceHashes(body []byte) (map[string]string, error) {
+	// 解码 JSON 格式的返回值
+	var datas struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(body, &datas); err != nil {
+		return nil, err
+	}
+	if len(datas.Tree) == 0 {
+		return nil, fmt.Errorf("Response body is empty")
+	}
+	if datas.Truncated {
+		return nil, fmt.Errorf("Response tree is truncated")
+	}
+
+	hashes := make(map[string]string, len(datas.Tree))
+	for _, entry := range datas.Tree {
+		if entry.Type == "blob" && entry.Path != "" && entry.SHA != "" {
+			hashes[entry.Path] = entry.SHA
+		}
+	}
+	return hashes, nil
 }
 
 // GetLatestReleaseTag 解析 API 响应体，获取 Release 的最新 Tag
