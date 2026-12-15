@@ -12,9 +12,12 @@ package general
 import (
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cheggaaa/pb/v3"
 )
@@ -39,6 +42,33 @@ func DownloadFile(url string, outputFile string, progressParameters map[string]s
 	// 检查返回值状态码
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Error downloading file: %s", resp.Status)
+	}
+
+	// 检查最终 URL（http.Get 会自动跟随重定向）
+	if originalURL, parseErr := neturl.Parse(url); parseErr == nil && resp.Request != nil && resp.Request.URL != nil {
+		finalURL := resp.Request.URL
+		// 主机发生变化时，只允许 GitHub 的下载重定向域名
+		if !strings.EqualFold(finalURL.Host, originalURL.Host) {
+			host := strings.ToLower(finalURL.Hostname())
+			if !(host == "github.com" || host == "codeload.github.com" || strings.HasSuffix(host, ".githubusercontent.com")) {
+				return fmt.Errorf("Error downloading file: unexpected redirect to %s", finalURL.String())
+			}
+		}
+		// 重定向到登录页则拒绝
+		if strings.Contains(strings.ToLower(finalURL.Path), "/login") {
+			return fmt.Errorf("Error downloading file: redirected to login page: %s", finalURL.String())
+		}
+	}
+
+	// 检查 Content-Type，拒绝 HTML 响应（登录页、错误页等）
+	if contentType := resp.Header.Get("Content-Type"); contentType != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			mediaType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+		}
+		if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
+			return fmt.Errorf("Error downloading file: unexpected Content-Type %q", contentType)
+		}
 	}
 
 	// 创建下载文件夹
